@@ -3,7 +3,7 @@
 <p align="center"><a href="https://github.com/anomalyco/blood"><img alt="Windows x64 · Blood · Direct3D 12" src="assets/platform.svg"></a></p>
 
 <p align="center">
-  <a href="https://github.com/GrumpyForge/particle-storm/releases/download/v1.0.0/Particle-Storm-250K.mp4"><img src="assets/250K-Infinity.png" alt="Download the 70-second Particle Storm demo (MP4)" width="100%"></a><br>
+  <a href="https://github.com/GrumpyForge/particle-storm/releases/download/v1.0.0/Particle-Storm-250K.mp4"><img src="assets/250K-Galaxy.png" alt="Download the 70-second Particle Storm demo (MP4)" width="100%"></a><br>
   <a href="https://github.com/GrumpyForge/particle-storm/releases/download/v1.0.0/Particle-Storm-250K.mp4"><strong>↓ Download the full demo · 1:10 · 1080p · MP4 · 193 MB</strong></a><br>
   <sub>Open the downloaded MP4 in your video player. The screenshot is not an embedded player.</sub>
 </p>
