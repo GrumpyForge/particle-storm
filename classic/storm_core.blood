@@ -1,0 +1,49 @@
+namespace storm
+
+@derive(Copy) struct Dust { x: f32, y: f32, z: f32, u: f32, v: f32, a: f32, b: f32, r: f32, k: f32 }
+fn seed(i: u64) -> Dust {
+    let f = ((i*7919u64+47u64)%65521u64).to_f32()/65521.0
+    let g = ((i*i*37u64+i*1039u64+139u64)%65519u64).to_f32()/65519.0
+    let h = ((i*3571u64+29u64)%65513u64).to_f32()/65513.0
+    let x = f*2.0-1.0
+    let y = g*2.0-1.0
+    let len = std.f32.sqrt(x*x+y*y+0.00001)
+    let r = 0.18+0.84*h
+    let w = 0.004+0.005*(1.0-h)
+    Dust { x: x/len, y: y/len, z: g*2.0-1.0, u: 1.0-w*w*0.5, v: w, a: (f-0.5)*0.2, b: (g-0.5)*0.2, r, k: h }
+}
+// Rotating orbital basis, with a damped offset responding to the pointer.
+fn step(mut cloud: [Dust], mx: f32, my: f32, force: f32) {
+    for i in 0..cloud.len() {
+        let d = cloud[i]
+        let x = d.x*d.u-d.y*d.v
+        let y = d.x*d.v+d.y*d.u
+        let dx = mx-x*d.r-d.a
+        let dy = my-y*d.r-d.b
+        let pull = force/(dx*dx+dy*dy+0.035)
+        cloud[i].x = x
+        cloud[i].y = y
+        cloud[i].a = d.a*0.954+dx*pull
+        cloud[i].b = d.b*0.954+dy*pull
+    }
+}
+fn fill(mut cloud: [Dust]) {
+    for i in 0..cloud.len() { cloud[i] = seed(i) }
+}
+pub fn benchmark() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+        let data = std.buf.filled<Dust>(100000u64, seed(0u64))
+        for n in [1000u64,10000u64,100000u64] {
+            let cloud = std.buf.slice_mut<Dust>(mut data,0u64,n)
+            let loops = 10000000u64/n
+            for trial in 0..8u64 {
+                fill(mut cloud)
+                let t = std.sys.Clock.now()
+                for j in 0..loops { step(mut cloud, (j%97u64).to_f32()*0.01-0.5, 0.125, 0.015) }
+                let ns = std.sys.Clock.now()-t
+                let sum: f64 = 0.0
+                for d in cloud { sum += d.x.to_f64()+d.y.to_f64()+d.a.to_f64()+d.b.to_f64() }
+                std.sys.Stdio.eprintln("K ${n} ${trial} ${ns} ${sum}")
+            }
+        }
+        0u8
+}

@@ -1,0 +1,94 @@
+namespace storm
+const W: u64 = 1920
+const H: u64 = 1080
+const LEN: u64 = 2073600
+fn clamp(x: f32) -> f32 { if x<0.0 { 0.0 } else if x>1.0 { 1.0 } else { x } }
+fn ease(x:f32) -> f32 { let t=clamp(x); t*t*(3.0-2.0*t) }
+@derive(Copy) struct Lens { x:f32=0.0,y:f32=0.0,force:f32=0.0,wave:f32=4.0 }
+@derive(Copy) struct Camera { yaw:f32=0.0,pitch:f32=0.0,zoom:f32=1.0,roll:f32=0.0 }
+fn add(mut field:[u32], k:u64, gain:u32) { field[k]=std.num.min<u32>(255u32,field[k]+gain) }
+fn dot(mut field:[u32], x:f32,y:f32, power:f32,flare:bool) {
+    if !(x>10.0 && y>10.0 && x<1909.0 && y<1069.0) {return}
+    let ix=x.to_u64();let iy=y.to_u64();let fx=x-ix.to_f32();let fy=y-iy.to_f32()
+    let k=iy*W+ix
+    add(mut field,k,(power*(1.0-fx)*(1.0-fy)).to_u32());add(mut field,k+1,(power*fx*(1.0-fy)).to_u32())
+    add(mut field,k+W,(power*(1.0-fx)*fy).to_u32());add(mut field,k+W+1,(power*fx*fy).to_u32())
+    if flare { for r in 1..9u64 {
+        let g=(power*0.7/(r*r).to_f32()).to_u32()
+        add(mut field,k-r,g);add(mut field,k+r,g);add(mut field,k-r*W,g);add(mut field,k+r*W,g)
+    } }
+}
+// Positions are computed in world space. The orbit camera rotates around the origin,
+// changes distance for the dolly, then projects with a near clipping plane.
+fn cloud_light(mut blue:[u32],mut gold:[u32],cloud:[Dust],time:f32,mode:u64,cam:Camera,hand:Lens) {
+    let ct=std.f32.cos(time*0.26);let st=std.f32.sin(time*0.26)
+    let cy=std.f32.cos(cam.yaw);let sy=std.f32.sin(cam.yaw)
+    let cp=std.f32.cos(cam.pitch);let sp=std.f32.sin(cam.pitch)
+    let cr=std.f32.cos(cam.roll);let sr=std.f32.sin(cam.roll)
+    let power:f32=if cloud.len()>150000 {0.49} else if cloud.len()>30000 {0.88} else if cloud.len()>3000 {2.5} else {5.0}
+    for i in 0..cloud.len() {
+        let d=cloud[i];let a=d.x*ct-d.y*st;let b=d.y*ct+d.x*st
+        let k=d.k;let fuzz=d.z;let sign=if i%2u64==0 {1.0f32} else {-1.0f32}
+        let x=0.0f32;let y=0.0f32;let z=0.0f32;let color=false
+        if mode==0 {
+            let radius=0.16+1.02*k*k
+            let thickness=0.014+0.073*k*k
+            let arm=10.4*radius+time*0.37+fuzz*(0.32+0.18*k)+a*0.18
+            if i%5u64<3 {x=sign*std.f32.cos(arm)*radius;z=sign*std.f32.sin(arm)*radius}
+            else {x=a*radius;z=b*radius}
+            y=thickness*(a+0.4*fuzz)+0.07*x*z
+            if i%9u64==0 { x=a*(0.165+0.012*fuzz);z=b*0.143;y=b*0.145+0.012*fuzz }
+            if i%19u64==0 { y+=0.24*b*k;z+=0.2*fuzz }
+            color=(x+0.36*z+0.09*fuzz>0.0)!=(i%17u64==0)
+        } else if mode==1 {
+            let fold=(a*a-3.0*b*b)*a
+            let rose=0.41+0.31*fold+0.06*fuzz+0.095*k
+            x=(a*rose+0.18*b*k)*sign;y=(b*rose-0.14*a*k)*sign
+            z=0.28*(3.0*a*a-b*b)*b+0.08*fuzz+0.14*sign*k
+            color=sign>0.0
+        } else if mode==2 {
+            let phase=12.0*k+time*1.17
+            x=(k-0.5)*2.15+0.055*a
+            y=0.305*std.f32.sin(phase)*sign+0.068*b+0.095*std.f32.sin(phase*2.0)+0.11*x
+            z=0.36*std.f32.cos(phase)*sign+0.072*fuzz
+            color=sign>0.0
+            if i%11u64==0 {y*=a;z*=a}
+        } else {
+            let phi=6.2831853*k;let thread=phi*3.0+time*0.87+0.28*fuzz
+            let arc=phi*2.0-time*0.31;let r=0.535+0.245*std.f32.cos(thread)+0.095*a
+            x=std.f32.cos(arc)*r;y=std.f32.sin(arc)*r*0.75+0.16*std.f32.sin(thread)+0.05*b
+            z=0.36*std.f32.sin(thread)+0.09*fuzz;color=std.f32.sin(thread+phi)>0.0
+        }
+        let side=x*cy+z*sy;let fore=z*cy-x*sy;let up=y*cp-fore*sp
+        let depth=3.2/cam.zoom-(y*sp+fore*cp)
+        if depth<0.34 {continue}
+        let persp=3.2/depth
+        x=(side*cr-up*sr)*persp+d.a;y=(up*cr+side*sr)*persp+d.b
+        if hand.force>0.001 || hand.wave<2.3 {
+            let dx=hand.x-x;let dy=hand.y-y;let dist=std.f32.sqrt(dx*dx+dy*dy+0.0001)
+            let ring=dist-hand.wave*0.615;let ripple=clamp(1.0-hand.wave*0.48)*0.019/(ring*ring+0.018)
+            let pull=hand.force*0.52/(1.0+dist*dist*4.0)-ripple*0.30
+            x+=dx*pull-dy*hand.force*0.36/(1.0+dist*dist*4.0);y+=dy*pull+dx*hand.force*0.36/(1.0+dist*dist*4.0)
+        }
+        let px=960.0+685.0*x;let py=540.0+685.0*y;let flare=i%607u64==0
+        let energy=if flare {265.0} else {power*(5.5+37.0*fuzz*fuzz)*(0.25+0.9*clamp(persp*0.76))}
+        if color {dot(mut gold,px,py,energy,flare)} else {dot(mut blue,px,py,energy,flare)}
+    }
+}
+fn pack(mut out:[u8],mut blue:[u32],mut gold:[u32],decay:u32) {
+    for i in 0..LEN {
+        let a=blue[i];let b=gold[i];out[i*4]=a.to_u8();out[i*4+1]=b.to_u8()
+        blue[i]=a*decay/256u32;gold[i]=b*decay/256u32
+    }
+}
+fn param(mut out:[u8],index:u64,value:f32) {
+    let n=(clamp(value)*65535.0).to_u32();out[index*4+3]=(n%256u32).to_u8();out[index*4+7]=(n/256u32).to_u8()
+}
+fn telemetry(mut out:[u8],cam:Camera,hand:Lens,s:Panel,t:f32,gain:f32) {
+    param(mut out,0,t/256.0);param(mut out,2,s.width/s.height/5.0);param(mut out,4,cam.zoom/4.0)
+    param(mut out,6,0.5+cam.yaw*0.125);param(mut out,8,0.5+cam.pitch*0.125)
+    param(mut out,10,0.5+hand.x*685.0/1080.0*s.height/s.width);param(mut out,12,0.5+hand.y*685.0/1080.0)
+    out[59]=(clamp(hand.force)*255.0).to_u8();out[63]=(clamp(hand.wave*0.25)*255.0).to_u8()
+    out[67]=if s.lit {1u8} else {0u8};out[71]=s.palette_id.to_u8();out[75]=s.mode.to_u8()
+    out[79]=if s.sky {1u8} else {0u8};out[83]=(clamp(gain)*255.0).to_u8()
+}

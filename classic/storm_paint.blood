@@ -1,0 +1,198 @@
+namespace storm
+
+const W: u64 = 1920
+const H: u64 = 1080
+const LEN: u64 = 2073600
+fn clamp(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+fn byte(x: f32) -> u8 { (255.0*clamp(x)).to_u8() }
+// Two independent light fields, cool plasma and hot dust, mapped to display colours.
+fn palette(mut lut: [u8], style: u64) {
+    for j in 0..256u64 {
+        for i in 0..256u64 {
+            let k = (i+j*256)*4
+            let x = i.to_f32()/255.0
+            let y = j.to_f32()/255.0
+            let a = std.f32.sqrt(x)
+            let b = std.f32.sqrt(y)
+            let white = x*x+y*y
+            let red = 0.016+0.18*a+white+1.53*b
+            let green = 0.022+1.12*x+0.26*a+0.86*y+0.1*b+0.43*white
+            let blue = 0.064+1.52*a+0.38*b+white
+            if style == 1 {
+                red = 0.021+1.08*x+0.25*a+1.55*b+white
+                green = 0.012+0.4*a+0.86*y+white
+                blue = 0.056+1.6*a+0.25*b+white
+            }
+            if style == 2 {
+                red = 0.008+0.24*x+1.01*b+white
+                green = 0.026+1.38*a+0.56*b+white
+                blue = 0.048+0.68*a+1.13*x+0.1*y+white
+            }
+            lut[k] = byte(blue); lut[k+1] = byte(green); lut[k+2] = byte(red); lut[k+3] = 255u8
+        }
+    }
+}
+fn add(mut field: [u32], k: u64, gain: u32) {
+    let val = field[k]+gain
+    field[k] = if val>255u32 { 255u32 } else { val }
+}
+fn dot(mut field: [u32], x: f32, y: f32, energy: f32, flare: bool) {
+    if !(x>12.0 && y>12.0 && x<1907.0 && y<1067.0) { return }
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let fx = x-ix.to_f32()
+    let fy = y-iy.to_f32()
+    let k = iy*W+ix
+    let q = (energy*0.095).to_u32()
+    add(mut field,k,(energy*(1.0-fx)*(1.0-fy)).to_u32()+q)
+    add(mut field,k+1,(energy*fx*(1.0-fy)).to_u32()+q)
+    add(mut field,k+W,(energy*(1.0-fx)*fy).to_u32()+q)
+    add(mut field,k+W+1,(energy*fx*fy).to_u32()+q)
+    if flare {
+        for r in 1..11u64 {
+            let g = (energy*0.7/(r*r).to_f32()).to_u32()
+            add(mut field,k-r,g); add(mut field,k+r,g)
+            add(mut field,k-r*W,g); add(mut field,k+r*W,g)
+        }
+    }
+}
+@derive(Copy) struct Lens { x: f32 = 0.0, y: f32 = 0.0, force: f32 = 0.0, wave: f32 = 4.0 }
+fn cloud_light(mut blue: [u32], mut gold: [u32], cloud: [Dust], time: f32, mode: u64, zoom: f32, hand: Lens) {
+    let ct = std.f32.cos(time*0.28)
+    let st = std.f32.sin(time*0.28)
+    let tilt = 0.34+0.15*std.f32.sin(time*0.47)
+    let spin = 0.23*std.f32.cos(time*0.42)
+    let power: f32 = if cloud.len() > 30000 { 0.84 } else if cloud.len()>3000 { 2.1 } else { 4.5 }
+    for i in 0..cloud.len() {
+        let d = cloud[i]
+        let a = d.x*ct-d.y*st
+        let b = d.y*ct+d.x*st
+        let m = d.r
+        let z = d.z
+        let near = 1.0+0.24*b*m
+        let x = 0.0f32
+        let y = 0.0f32
+        let color = b>0.0
+        if mode == 0 {
+            // Differentially wound accretion disc, with an inclined photon ring.
+            let curl = 1.0+0.1*(a*a-b*b)+0.07*z
+            let radius = 0.16+0.86*d.k*d.k
+            x = a*radius*curl
+            y = b*radius*tilt+0.048*z*(0.35+d.k)+spin*x
+            if i%5u64==0 {
+                let arm = 10.0*m+time*0.35+z*0.22
+                let sign = if i%2u64==0 { 1.0f32 } else { -1.0f32 }
+                x=sign*std.f32.cos(arm)*radius
+                y=sign*std.f32.sin(arm)*radius*tilt+spin*x+0.02*z
+            }
+            if i%7u64 == 0 {
+                x = a*(0.169+0.014*z)
+                y = b*(0.169+0.014*z)
+            }
+            color = (a*b+0.22*z>0.02) != (i%13u64==0)
+        } else if mode == 1 {
+            // A changing rose with three folds, seen through a rotating plane.
+            let rose = (a*a-3.0*b*b)*a
+            let petal = 0.34+0.22*rose+0.047*z+0.078*d.k
+            x = a*petal+0.15*b*m
+            y = b*petal-0.12*a*m
+            if i%3u64 == 0 { x = -x; y = -y; color = !color }
+        } else if mode==2 {
+            let strand = if i%2u64==0 { 1.0f32 } else { -1.0f32 }
+            let phase = 11.0*d.k+time*0.96
+            x = (d.k-0.5)*2.24+0.038*a
+            y = 0.32*std.f32.sin(phase)*strand+0.06*b+0.115*std.f32.sin(phase*2.0)+0.13*x
+            color = strand>0.0
+        } else {
+            // Layered 3-D torus knot. Each filament winds twice around the axis.
+            let phi = 6.2831853*d.k
+            let thread = phi*3.0+time*0.87+0.25*z
+            let arc = phi*2.0-time*0.31
+            let r = 0.49+0.22*std.f32.cos(thread)+0.09*a
+            x = std.f32.cos(arc)*r
+            y = std.f32.sin(arc)*r*0.70+0.205*std.f32.sin(thread)+0.04*b
+            color = std.f32.sin(thread+phi)>0.0
+        }
+        x = x*near+d.a; y = y*near+d.b
+        if hand.force>0.001 || hand.wave<3.0 {
+            let dx=hand.x-x
+            let dy=hand.y-y
+            let dist=std.f32.sqrt(dx*dx+dy*dy+0.0001)
+            let edge=dist-hand.wave
+            let blast=if hand.wave<3.0 { 0.14/(1.0+edge*edge*180.0)/(dist+0.03) } else { 0.0f32 }
+            let pull=hand.force*0.44/(0.45+dist*dist)-blast
+            x += dx*pull-dy*hand.force*0.28
+            y += dy*pull+dx*hand.force*0.28
+        }
+        let px = 960.0+zoom*685.0*x
+        let py = 540.0+zoom*685.0*y
+        let flare = i%383u64 == 0
+        let energy = if flare { 268.0f32 } else { power*(9.0+49.0*z*z) }
+        if color { dot(mut gold,px,py,energy,flare) } else { dot(mut blue,px,py,energy,flare) }
+    }
+    for i in 0..950u64 {
+        let xx = ((i*104729u64+31)%1919).to_f32()
+        let yy = ((i*i*199u64+i*151u64+7)%1079).to_f32()
+        dot(mut blue,xx,yy,if i%67u64==0 { 65.0 } else { 2.0+(i%5u64).to_f32() },i%67u64==0)
+    }
+}
+// A low-resolution separable bloom pass. Two channels packed with guard bits.
+const TILES: u64 = 242*137
+fn glow(mut f: [u32], mut tmp: [u32], cool: [u32], hot: [u32]) {
+    for y in 0..135u64 {
+        for x in 0..240u64 {
+            let j = (y+1)*242+x+1
+            let a = 0u32
+            let b = 0u32
+            for row in 0..8u64 {
+                let k=(y*8+row)*W+x*8
+                for col in 0..8u64 { a += cool[k+col]; b += hot[k+col] }
+            }
+            f[j] = (a/32u32)+(b/32u32)*65536u32
+        }
+    }
+    for pass in 0..3u64 {
+        for i in 243..(TILES-243) {
+            tmp[i]=((f[i-1]+f[i]*2u32+f[i+1])>>2u32)&0x03ff03ffu32
+        }
+        for i in 243..(TILES-243) {
+            f[i]=((tmp[i-242]+tmp[i]*2u32+tmp[i+242])>>2u32)&0x03ff03ffu32
+        }
+    }
+}
+fn develop(mut blue: [u32], mut gold: [u32], lut: [u8], mut out: [u8], f: [u32]) {
+    for y in 0..H {
+      let vy = ((y+4)%8).to_u32()
+      for col in 0..240u64 {
+        let t = (y+4)/8*242+col+1
+        let l = f[t]*(8u32-vy)+f[t+242]*vy
+        let r = f[t+1]*(8u32-vy)+f[t+243]*vy
+        let prev = f[t-1]*(8u32-vy)+f[t+241]*vy
+        for x in 0..8u64 {
+        let i = y*W+col*8+x
+        let a = blue[i]
+        let b = gold[i]
+        let vx = ((x+4)%8).to_u32()
+        let value = if x<4 { prev*(8u32-vx)+l*vx } else { l*(8u32-vx)+r*vx }
+        let c = a+((value&65535u32)/192u32)
+        let d = b+((value>>16u32)/192u32)
+        let k = (std.num.min<u32>(c,255u32)+std.num.min<u32>(d,255u32)*256u32).to_u64()*4
+        let j = i*4
+        out[j] = lut[k]; out[j+1] = lut[k+1]; out[j+2] = lut[k+2]; out[j+3] = 255u8
+        blue[i] = (a*218u32)/256u32
+        gold[i] = (b*218u32)/256u32
+        }
+      }
+    }
+}
+fn crisp(mut blue: [u32], mut gold: [u32], lut: [u8], mut out: [u8]) {
+    for i in 0..LEN {
+        let a=blue[i]
+        let b=gold[i]
+        let k=(a+b*256u32).to_u64()*4
+        let j=i*4
+        out[j]=lut[k]; out[j+1]=lut[k+1]; out[j+2]=lut[k+2]; out[j+3]=255u8
+        blue[i]=(a*218u32)/256u32
+        gold[i]=(b*218u32)/256u32
+    }
+}
